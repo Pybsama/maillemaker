@@ -11,6 +11,9 @@ import { current, layout, onRefresh, refresh } from "./state.ts";
 import { activateTool, initViewportInput } from "./viewport-input.ts";
 import { initWhatsNewLinks } from "./whats-new.ts";
 import { initFeedback } from "./feedback.ts";
+import { trackVisit } from "./analytics.ts";
+
+trackVisit();
 
 const preview = new Preview(document.getElementById("viewport")!);
 
