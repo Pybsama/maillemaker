@@ -1,19 +1,46 @@
-// Lightweight cookieless GoatCounter event helper (no-ops on localhost or when blocked).
-declare global {
-  interface Window {
-    goatcounter?: {
-      count?: (vars: { path: string; title?: string; event?: boolean }) => void;
-    };
-  }
+// Lightweight cookieless visit ping for the insights-tracker Worker.
+// Failures are ignored so analytics never affects the app. Localhost is skipped.
+const VISIT_URL = "https://insights-tracker.unlikelyarchive.workers.dev/v1/maillemaker/visit";
+
+function isLocalHost(): boolean {
+  const host = location.hostname;
+  return host === "localhost" || host === "127.0.0.1" || location.protocol === "file:";
 }
 
-export function trackEvent(path: string, title?: string): void {
+function postVisit(body: Record<string, unknown>): void {
   try {
-    if (location.hostname === "localhost" || location.hostname === "127.0.0.1") return;
-    window.goatcounter?.count?.({ path, title, event: true });
+    if (isLocalHost()) return;
+    void fetch(VISIT_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      keepalive: true,
+      credentials: "omit",
+      mode: "cors",
+    }).catch(() => {
+      // ignore network, CORS, or Worker errors
+    });
   } catch {
     // ignore
   }
+}
+
+let visitSent = false;
+
+/** Count this page load once. Safe to call from every Maillemaker page. */
+export function trackVisit(): void {
+  if (visitSent) return;
+  visitSent = true;
+  postVisit({
+    path: location.pathname + location.search,
+    title: document.title,
+    referrer: document.referrer || undefined,
+  });
+}
+
+/** Keep existing event call sites working. Page visits are recorded by trackVisit(). */
+export function trackEvent(_path: string, _title?: string): void {
+  // The insights-tracker endpoint records visits, so in-app events are ignored.
 }
 
 const sentThisVisit = new Set<string>();

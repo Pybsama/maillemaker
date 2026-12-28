@@ -1,6 +1,9 @@
 // Manual page: fills the ring size table from the same data the app uses.
 import { aspectRatio, e41FitLabel, RING_SIZES, ringSizeId } from "../core/ring-sizes.ts";
+import { trackVisit } from "./analytics.ts";
 import { el } from "./dom.ts";
+
+trackVisit();
 
 document.getElementById("ring-size-rows")!.append(
   ...RING_SIZES.map((s) =>
