@@ -126,7 +126,8 @@ export interface PixelArtInfo {
 
 /**
  * Find the grid behind pixel art: every color change must sit on a line of one evenly spaced square grid.
- * Works for fractional scales, soft edges and JPEG noise. Small images without a coarser grid are their own grid.
+ * Works for fractional scales, soft edges and JPEG noise. Small images without a coarser grid are their own grid,
+ * and so are medium ones drawn in a few flat colors with hard edges.
  */
 export function detectPixelArt(img: Pixels, crop: CropBox = { x0: 0, y0: 0, w: img.width, h: img.height }): PixelArtInfo {
   const { width, data } = img;
@@ -164,15 +165,48 @@ export function detectPixelArt(img: Pixels, crop: CropBox = { x0: 0, y0: 0, w: i
     });
     return all > 0 && on / all >= 0.94;
   };
-  for (let cols = 4; cols <= 128 && w / cols >= 2; cols++) {
+  // a fine grid fits a few stray edges by chance, so past 128 it also needs changes on a good share of its lines
+  const busy = (edges: Float64Array, n: number) => n <= 128 || edges.filter((v) => v > 0).length >= n / 4;
+  for (let cols = 4; cols <= 500 && w / cols >= 2; cols++) {
     const rows = Math.round((h * cols) / w);
-    if (rows < 4 || rows > 128 || Math.abs((w / cols) / (h / rows) - 1) > 0.04) continue;
+    if (rows < 4 || rows > 500 || Math.abs((w / cols) / (h / rows) - 1) > 0.04) continue;
+    if (!busy(colChanges, cols) || !busy(rowChanges, rows)) continue;
     if (onGrid(colChanges, cols) && onGrid(rowChanges, rows)) {
       return { isPixelArt: true, suggestedCols: cols, suggestedRows: rows, blockSize: w / cols, uniqueColors };
     }
   }
-  const small = w <= 128 && h <= 128;
+  const small = (w <= 128 && h <= 128) || (w <= 256 && h <= 256 && hasFlatHardEdges(img, x0, y0, w, h));
   return { isPixelArt: small, suggestedCols: w, suggestedRows: h, blockSize: 1, uniqueColors };
+}
+
+/** Few exact colors and hardly any in-between pixels along the edges: drawn pixel by pixel, not a photo or a smoothed logo. */
+function hasFlatHardEdges({ width, data }: Pixels, x0: number, y0: number, w: number, h: number): boolean {
+  const colors = new Set<number>();
+  let edges = 0, blends = 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = ((y0 + y) * width + x0 + x) * 4;
+    const alpha = data[i + 3] ?? 255;
+    colors.add(alpha === 0 ? -1 : ((data[i] << 24) | (data[i + 1] << 16) | (data[i + 2] << 8) | alpha) >>> 0);
+    if (colors.size > 64) return false;
+    for (const [inside, step] of [[x > 0 && x < w - 1, 4], [y > 0 && y < h - 1, width * 4]] as const) {
+      if (!inside) continue;
+      // is this pixel partway along the straight line between the colors on either side of it?
+      let span = 0, along = 0;
+      for (let k = 0; k < 4; k++) {
+        const d = data[i + step + k] - data[i - step + k];
+        span += d * d;
+        along += d * (data[i + k] - data[i - step + k]);
+      }
+      if (span < 60 * 60) continue;
+      edges++;
+      const t = along / span;
+      if (t < 0.1 || t > 0.9) continue;
+      let off = 0;
+      for (let k = 0; k < 4; k++) off += (data[i + k] - data[i - step + k] - t * (data[i + step + k] - data[i - step + k])) ** 2;
+      if (off < 20 * 20) blends++;
+    }
+  }
+  return edges > 0 && blends / edges < 0.15;
 }
 
 /** Everyday color names for naming an image's own colors. Not a stock list. */
@@ -404,6 +438,7 @@ export function recommendGridSizes(
   currentCols: number,
   currentRows: number,
   pixelArt?: PixelArtInfo,
+  maxSide = 500,
 ): GridRecommendation[] {
   const aspect = crop.w / Math.max(1, crop.h);
   const ringRatio = l.sx / Math.max(0.01, l.sy);
@@ -431,8 +466,12 @@ export function recommendGridSizes(
     const longSide = Math.max(c, r);
     const best = Math.max(1, Math.round(44 / longSide));
     for (const n of [...new Set([best, 1, best + 1])]) {
-      if (n > 1 && longSide * n > 128) continue;
+      if (longSide * n > (longSide > 64 ? maxSide : 128)) continue;
       add({ id: `pixel${n}`, label: "Pixel art", note: n === 1 ? "1 ring per pixel" : `${n} × ${n} rings per pixel`, cols: c * n, rows: r * n, recommended: n === best });
+    }
+    if (longSide > 128) {
+      const long = detailSize(img, crop, fitLong);
+      add({ id: "compact", label: "Smaller", note: "Fewer rings, loses single pixels", ...fitLong(long), recommended: !out.length });
     }
   } else {
     const long = detailSize(img, crop, fitLong);

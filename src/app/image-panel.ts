@@ -61,6 +61,8 @@ const imp = {
   stageBox: { x: 0, y: 0, w: 1, h: 1 }, // drawn image rect inside #imp-crop-stage
 };
 let modalInitialized = false;
+/** The import window opened before the ring layouts were solved, so its sizes and preview still need drawing. */
+let importWaiting = false;
 
 export function registerImagePanelHooks(opts: {
   onActivateMoveTool: () => void;
@@ -473,7 +475,7 @@ function renderImportSwatches(): void {
   if (!box) return;
   box.replaceChildren();
   const pal = sheetPalette();
-  (document.getElementById("imp-apply") as HTMLButtonElement).disabled = !pal.length;
+  (document.getElementById("imp-apply") as HTMLButtonElement).disabled = !pal.length || !layout();
   if (!pal.length) {
     const cur = current();
     box.append(el("div", {
@@ -572,10 +574,15 @@ function syncCropOverlayBox(): void {
 function refreshImportRecommendations(): void {
   const box = document.getElementById("imp-rec-sizes");
   const l = layout();
-  if (!box || !source || !l) return;
+  if (!box || !source) return;
+  importWaiting = !l;
+  if (!l) {
+    box.replaceChildren(el("p", { className: "hint", textContent: "Working out how your rings fit. Sizes and the preview show up here in a moment." }));
+    return;
+  }
   const cur = current();
   const cBox = cropBox(source.pixels, { ...DEFAULT_IMAGE_SETTINGS, crop: imp.crop });
-  const recs = recommendGridSizes(source.pixels, cBox, l, cur.cols, cur.rows, detectPixelArt(source.pixels, cBox));
+  const recs = recommendGridSizes(source.pixels, cBox, l, cur.cols, cur.rows, detectPixelArt(source.pixels, cBox), maxSheet(cur));
   const chosen = recs.find((r) => r.id === imp.recId) ?? (imp.recId ? recs.find((r) => r.recommended) : undefined);
   if (chosen) setImportSize(chosen.cols, chosen.rows, chosen.id);
   box.replaceChildren();
@@ -1178,6 +1185,14 @@ export function initImagePanel(container: HTMLElement, view: Preview): void {
     // keep the plain sheet's image too, so undoing back to it brings the image back
     sessions.keepOnly([sessionKey("mine"), keyFor("mine"), ...(state.docs.claude ? [keyFor("claude")] : [])]);
     if (switched || source) render();
+    if (importWaiting && layout()) {
+      importWaiting = false;
+      if ((document.getElementById("modal-image-import") as HTMLDialogElement).open) {
+        refreshImportRecommendations();
+        renderImportSwatches();
+        updateImportPixelPreview();
+      }
+    }
     updateOverlay();
   });
 
