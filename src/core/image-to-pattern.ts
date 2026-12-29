@@ -239,9 +239,12 @@ export function preparePixels(img: Pixels, crop: CropBox, adjust: Adjust, remove
   return { width: img.width, height: img.height, data };
 }
 
+/** Most colors an import takes from a picture. */
+export const MAX_IMPORT_COLORS = 32;
+
 /**
  * Extract up to `maxColors` well-separated main colors from an image.
- * Combines similar shades aggressively in OKLab and, when `ringColors` is given,
+ * Combines similar shades aggressively in OKLab (less so above 10 colors) and, when `ringColors` is given,
  * snaps each extracted color to the nearest of those (deduplicated). An empty `ringColors` gives an empty palette.
  */
 export function extractPaletteFromPixels(
@@ -310,25 +313,33 @@ export function extractPaletteFromPixels(
     })
     .sort((a, b) => b.count - a.count);
 
-  const clusters: { count: number; rgb: RGB; lab: Lab }[] = [];
-  const mergeThreshold = 0.095 ** 2;
-  for (const item of sorted) {
-    let merged = false;
-    for (const c of clusters) {
-      if (labDist2(item.lab, c.lab) < mergeThreshold) {
-        const total = c.count + item.count;
-        c.rgb = [
-          (c.rgb[0] * c.count + item.rgb[0] * item.count) / total,
-          (c.rgb[1] * c.count + item.rgb[1] * item.count) / total,
-          (c.rgb[2] * c.count + item.rgb[2] * item.count) / total,
-        ];
-        c.lab = rgbToLab(c.rgb);
-        c.count = total;
-        merged = true;
-        break;
+  const mergeShades = (minSep: number) => {
+    const clusters: { count: number; rgb: RGB; lab: Lab }[] = [];
+    for (const item of sorted) {
+      let merged = false;
+      for (const c of clusters) {
+        if (labDist2(item.lab, c.lab) < minSep ** 2) {
+          const total = c.count + item.count;
+          c.rgb = [
+            (c.rgb[0] * c.count + item.rgb[0] * item.count) / total,
+            (c.rgb[1] * c.count + item.rgb[1] * item.count) / total,
+            (c.rgb[2] * c.count + item.rgb[2] * item.count) / total,
+          ];
+          c.lab = rgbToLab(c.rgb);
+          c.count = total;
+          merged = true;
+          break;
+        }
       }
+      if (!merged) clusters.push({ ...item });
     }
-    if (!merged) clusters.push({ ...item });
+    return clusters;
+  };
+  let clusters = mergeShades(0.095);
+  // Someone asking for more than 10 colors wants close shades kept apart, so merge less until there are enough
+  if (maxColors > 10) for (const minSep of [0.07, 0.05, 0.035, 0.025]) {
+    if (clusters.length >= maxColors) break;
+    clusters = mergeShades(minSep);
   }
 
   const picked: typeof clusters = [];

@@ -6,7 +6,7 @@ import { layoutStretch2D, type E41Layout } from "../core/e41-solver.ts";
 import { expandSheet, trimEmptyEdges, trimSheet, type SheetSide } from "../core/edit.ts";
 import { addBorder, cleanSlopes, naturalDepth, notchEdge, pointEdge, roundCorners, type Corner, type Edge, type Slope } from "../core/shapes.ts";
 import { METALS, type MetalId } from "../core/metals.ts";
-import { countTrimmedRings, EMPTY, maxSheet, resized, scaledPattern, type Pattern, type ResizeAnchor, type RowMode } from "../core/pattern.ts";
+import { countTrimmedRings, EMPTY, lockedSize, maxSheet, resized, scaledPattern, type Pattern, type ResizeAnchor, type RowMode } from "../core/pattern.ts";
 import { aspectRatio, customRingSize, customRingSizeProblem, e41FitLabel, findRingSize, isCustomRingSize, RING_SIZES, ringSizeId, ringSizeLabel } from "../core/ring-sizes.ts";
 import { isJapanese, japaneseSizeProblem, smallSizeId, WEAVE_NAMES, WEAVE_SHORT, weaveOf } from "../core/japanese.ts";
 import { IS_BETA } from "./channel.ts";
@@ -112,6 +112,21 @@ function render(): void {
     w.step = "0.1";
     h.step = "0.1";
   }
+  syncLockRatio(p);
+}
+
+/** Width / height to hold while a size is typed, in the unit shown; null when unlocked. */
+let lockRatio: number | null = null;
+let lockedFor = ""; // the sheet size and unit lockRatio belongs to
+
+/** Take the ratio from the sheet again whenever its size or the unit changed some other way. */
+function syncLockRatio(p: Pattern): void {
+  const key = `${sizeMode}:${p.cols}x${p.rows}`;
+  if (!$<HTMLInputElement>("size-lock").checked) lockRatio = null;
+  else if (!lockRatio || key !== lockedFor) {
+    lockRatio = Number($<HTMLInputElement>("size-w").value) / Number($<HTMLInputElement>("size-h").value);
+    lockedFor = key;
+  }
 }
 
 interface PendingResize {
@@ -140,6 +155,8 @@ function openResizeDialog(req: PendingResize): void {
   // "Keep ring grid" only makes sense when ring size changed; for direct dimension edits, offer Scale vs Pad/Crop
   keepGridCard.hidden = !req.isRingSizeChange;
   if (req.isRingSizeChange) keepGridRadio.checked = true;
+  // a locked ratio means the design itself should grow or shrink
+  else if (lockRatio) dlg.querySelector<HTMLInputElement>('input[value="scale"]')!.checked = true;
   else padRadio.checked = true;
   anchorSel.value = "center";
 
@@ -397,12 +414,26 @@ export function initSheetPanel(preview: Preview): void {
     btn.onclick = () => setSizeMode(btn.dataset.sizeMode as SizeMode);
   });
 
-  const onSize = () => {
-    const w = Number($<HTMLInputElement>("size-w").value), h = Number($<HTMLInputElement>("size-h").value);
+  const onSize = (side: "w" | "h") => {
+    const wInput = $<HTMLInputElement>("size-w"), hInput = $<HTMLInputElement>("size-h");
+    let w = Number(wInput.value), h = Number(hInput.value);
+    const typed = side === "w" ? w : h;
+    if (lockRatio && typed > 0) {
+      const inRings = sizeMode === "rings";
+      ({ w, h } = lockedSize(side, typed, lockRatio, inRings ? 2 : 0, inRings ? maxSheet(current()) : Infinity));
+      if (inRings) {
+        w = Math.round(w);
+        h = Math.round(h);
+        lockedFor = `rings:${w}x${h}`; // keep the exact ratio, so rounding doesn't add up over several resizes
+      }
+      wInput.value = inRings ? String(w) : w.toFixed(1);
+      hInput.value = inRings ? String(h) : h.toFixed(1);
+    }
     if (w >= 2 && h >= 2) apply({ w, h });
   };
-  $<HTMLInputElement>("size-w").onchange = onSize;
-  $<HTMLInputElement>("size-h").onchange = onSize;
+  $<HTMLInputElement>("size-w").onchange = () => onSize("w");
+  $<HTMLInputElement>("size-h").onchange = () => onSize("h");
+  $<HTMLInputElement>("size-lock").onchange = () => { lockRatio = null; syncLockRatio(current()); };
 
   document.querySelectorAll<HTMLButtonElement>("#size-presets [data-cols]").forEach((btn) => {
     btn.onclick = () => {
