@@ -13,6 +13,7 @@ import {
   gridForImage,
   imagePlacement,
   imageToPattern,
+  MAX_IMPORT_COLORS,
   preparePixels,
   recommendGridSizes,
   type ImageSettings,
@@ -22,7 +23,7 @@ import {
 import { stockedRingColors } from "../core/catalog.ts";
 import { contentCrop } from "../core/image-labels.ts";
 import { getMetal } from "../core/metals.ts";
-import { colorKey, EMPTY, maxSheet, mergeDuplicateColors, newPattern, remapColors, resized, rowLength, usedColors, type PaletteColor, type Pattern } from "../core/pattern.ts";
+import { colorKey, EMPTY, lockedSize, maxSheet, mergeDuplicateColors, newPattern, remapColors, resized, rowLength, usedColors, type PaletteColor, type Pattern } from "../core/pattern.ts";
 import { el } from "./dom.ts";
 import { openRingColorPicker } from "./ring-color-picker.ts";
 import { imageHooks } from "./files.ts";
@@ -46,6 +47,7 @@ const imp = {
   adjust: { brightness: 0, contrast: 0, saturation: 0 },
   cols: 20,
   rows: 20,
+  lockRatio: null as number | null, // width / height to hold while a size is typed; null when unlocked
   colorMode: "extract" as "extract" | "palette",
   colorCount: 4,
   snapToReal: true,
@@ -59,6 +61,8 @@ const imp = {
   stageBox: { x: 0, y: 0, w: 1, h: 1 }, // drawn image rect inside #imp-crop-stage
 };
 let modalInitialized = false;
+/** The import window opened before the ring layouts were solved, so its sizes and preview still need drawing. */
+let importWaiting = false;
 
 export function registerImagePanelHooks(opts: {
   onActivateMoveTool: () => void;
@@ -257,16 +261,24 @@ function initImportStudioModal(): void {
   bindRange("imp-sat", "imp-sat-val", "saturation");
 
   // Dimensions inputs
-  const onDimsInput = () => {
+  const onDimsInput = (side: "w" | "h") => {
     const max = maxSheet(current());
-    imp.cols = Math.max(4, Math.min(max, Math.round(Number($<HTMLInputElement>("imp-cols").value) || 20)));
-    imp.rows = Math.max(4, Math.min(max, Math.round(Number($<HTMLInputElement>("imp-rows").value) || 20)));
+    const colsInput = $<HTMLInputElement>("imp-cols"), rowsInput = $<HTMLInputElement>("imp-rows");
+    let w = Number(colsInput.value) || 20, h = Number(rowsInput.value) || 20;
+    if (imp.lockRatio) ({ w, h } = lockedSize(side, side === "w" ? w : h, imp.lockRatio, 4, max));
+    imp.cols = Math.max(4, Math.min(max, Math.round(w)));
+    imp.rows = Math.max(4, Math.min(max, Math.round(h)));
+    // only the other box: rewriting the one being typed in would fight the typing
+    if (imp.lockRatio) (side === "w" ? rowsInput : colsInput).value = String(side === "w" ? imp.rows : imp.cols);
     imp.recId = "";
     syncRecActive();
     scheduleImportPreview(false);
   };
-  $<HTMLInputElement>("imp-cols").oninput = onDimsInput;
-  $<HTMLInputElement>("imp-rows").oninput = onDimsInput;
+  $<HTMLInputElement>("imp-cols").oninput = () => onDimsInput("w");
+  $<HTMLInputElement>("imp-rows").oninput = () => onDimsInput("h");
+  $<HTMLInputElement>("imp-lock-ratio").onchange = (e) => {
+    imp.lockRatio = (e.target as HTMLInputElement).checked ? imp.cols / imp.rows : null;
+  };
   // show the size really used once typing is finished
   $<HTMLInputElement>("imp-cols").onchange = () => { $<HTMLInputElement>("imp-cols").value = String(imp.cols); };
   $<HTMLInputElement>("imp-rows").onchange = () => { $<HTMLInputElement>("imp-rows").value = String(imp.rows); };
@@ -281,7 +293,7 @@ function initImportStudioModal(): void {
   });
 
   const setColorCount = (n: number) => {
-    imp.colorCount = Math.max(2, Math.min(10, Math.round(n)));
+    imp.colorCount = Math.max(2, Math.min(MAX_IMPORT_COLORS, Math.round(n)));
     $<HTMLInputElement>("imp-color-count").value = String(imp.colorCount);
     $("imp-color-count-val").textContent = `${imp.colorCount} colors`;
     document.querySelectorAll<HTMLButtonElement>("#imp-color-count-btns [data-nc]").forEach((b) => {
@@ -406,6 +418,12 @@ function recomputeExtractedPalette(): void {
   const ringColors = imp.snapToReal ? stockedRingColors(sheetRingSizes(cur), cur.defaultMetal) : undefined;
   const pixels = preparePixels(source.pixels, box, imp.adjust, imp.background !== "keep");
   imp.extractedPalette = extractPaletteFromPixels(pixels, imp.colorCount, box, ringColors);
+  // say why there are fewer colors than asked for, when snapping is the reason
+  const got = imp.extractedPalette.length;
+  const merged = ringColors && got && got < imp.colorCount && extractPaletteFromPixels(pixels, imp.colorCount, box).length > got;
+  const note = document.getElementById("imp-snap-note")!;
+  note.hidden = !merged;
+  if (merged) note.textContent = `This picture matches only ${got} ring color${got === 1 ? "" : "s"} sold in your size. Untick this to use more of its own colors.`;
   renderImportSwatches();
 }
 
@@ -457,7 +475,7 @@ function renderImportSwatches(): void {
   if (!box) return;
   box.replaceChildren();
   const pal = sheetPalette();
-  (document.getElementById("imp-apply") as HTMLButtonElement).disabled = !pal.length;
+  (document.getElementById("imp-apply") as HTMLButtonElement).disabled = !pal.length || !layout();
   if (!pal.length) {
     const cur = current();
     box.append(el("div", {
@@ -556,10 +574,15 @@ function syncCropOverlayBox(): void {
 function refreshImportRecommendations(): void {
   const box = document.getElementById("imp-rec-sizes");
   const l = layout();
-  if (!box || !source || !l) return;
+  if (!box || !source) return;
+  importWaiting = !l;
+  if (!l) {
+    box.replaceChildren(el("p", { className: "hint", textContent: "Working out how your rings fit. Sizes and the preview show up here in a moment." }));
+    return;
+  }
   const cur = current();
   const cBox = cropBox(source.pixels, { ...DEFAULT_IMAGE_SETTINGS, crop: imp.crop });
-  const recs = recommendGridSizes(source.pixels, cBox, l, cur.cols, cur.rows, detectPixelArt(source.pixels, cBox));
+  const recs = recommendGridSizes(source.pixels, cBox, l, cur.cols, cur.rows, detectPixelArt(source.pixels, cBox), maxSheet(cur));
   const chosen = recs.find((r) => r.id === imp.recId) ?? (imp.recId ? recs.find((r) => r.recommended) : undefined);
   if (chosen) setImportSize(chosen.cols, chosen.rows, chosen.id);
   box.replaceChildren();
@@ -593,6 +616,7 @@ function setImportSize(cols: number, rows: number, recId: string): void {
   imp.cols = cols;
   imp.rows = rows;
   imp.recId = recId;
+  if (imp.lockRatio) imp.lockRatio = cols / rows;
   (document.getElementById("imp-cols") as HTMLInputElement).value = String(cols);
   (document.getElementById("imp-rows") as HTMLInputElement).value = String(rows);
 }
@@ -697,6 +721,8 @@ export function openImportStudio(): void {
   imp.adjust = { ...settings.adjust };
   imp.cols = cur.cols;
   imp.rows = cur.rows;
+  imp.lockRatio = null;
+  (document.getElementById("imp-lock-ratio") as HTMLInputElement).checked = false;
   imp.recId = "suggested"; // refreshImportRecommendations swaps in the suggested size
   imp.colorCount = source.pixelArt.isPixelArt ? Math.max(2, Math.min(8, source.pixelArt.uniqueColors || 4)) : 4;
   imp.style = "crisp";
@@ -1159,6 +1185,14 @@ export function initImagePanel(container: HTMLElement, view: Preview): void {
     // keep the plain sheet's image too, so undoing back to it brings the image back
     sessions.keepOnly([sessionKey("mine"), keyFor("mine"), ...(state.docs.claude ? [keyFor("claude")] : [])]);
     if (switched || source) render();
+    if (importWaiting && layout()) {
+      importWaiting = false;
+      if ((document.getElementById("modal-image-import") as HTMLDialogElement).open) {
+        refreshImportRecommendations();
+        renderImportSwatches();
+        updateImportPixelPreview();
+      }
+    }
     updateOverlay();
   });
 

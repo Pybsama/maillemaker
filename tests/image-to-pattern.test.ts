@@ -269,6 +269,30 @@ describe("imageToPattern", () => {
     expect(detectPixelArt(img).isPixelArt).toBe(false);
   });
 
+  it("recognizes pixel art over 128 pixels on a side", () => {
+    const art = image(90, 180, (x, y) => [[20, 20, 20, 255], [200, 30, 30, 255], [240, 220, 40, 255]][(x * 7 + y * 13 + x * y) % 3]);
+    const info = detectPixelArt(art);
+    expect([info.isPixelArt, info.suggestedCols, info.suggestedRows]).toEqual([true, 90, 180]);
+    const recs = recommendGridSizes(art, { x0: 0, y0: 0, w: 90, h: 180 }, layout, 20, 20, info);
+    expect(recs.find((r) => r.recommended)).toMatchObject({ cols: 90, rows: 180 });
+    expect(recs.some((r) => r.cols === 180 && r.rows === 360)).toBe(true);
+    // Japanese sheets stop at 200, so the doubled size isn't offered there
+    expect(recommendGridSizes(art, { x0: 0, y0: 0, w: 90, h: 180 }, layout, 20, 20, info, 200).every((r) => r.rows <= 200)).toBe(true);
+    const enlarged = detectPixelArt(sprite(180, 4));
+    expect([enlarged.isPixelArt, enlarged.suggestedCols]).toEqual([true, 180]);
+  });
+
+  it("does not call medium photos or smoothed logos pixel art", () => {
+    // levels: how many steps the soft edge has, as in a logo saved with few colors
+    const logo = (levels: number) => image(200, 200, (x, y) => {
+      const a = Math.round(Math.max(0, Math.min(1, 70.5 - Math.hypot(x - 100, y - 100))) * levels) / levels;
+      return [255 - 235 * a, 255 - 235 * a, 255 - 235 * a, 255];
+    });
+    expect(detectPixelArt(logo(255)).isPixelArt).toBe(false);
+    expect(detectPixelArt(logo(8)).isPixelArt).toBe(false);
+    expect(detectPixelArt(image(200, 160, (x, y) => [x, y, (x * y) % 200, 255])).isPixelArt).toBe(false);
+  });
+
   it("recommends whole rings per pixel for pixel art", () => {
     const img = sprite(20, 10);
     const recs = recommendGridSizes(img, { x0: 0, y0: 0, w: 200, h: 200 }, layout, 40, 30, detectPixelArt(img));

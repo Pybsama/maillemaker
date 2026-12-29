@@ -253,6 +253,10 @@
             <label class="field">Width <input id="size-w" type="number" min="2" step="any" /></label>
             <label class="field">Height <input id="size-h" type="number" min="2" step="any" /></label>
           </div>
+          <label class="checkbox-field">
+            <input type="checkbox" id="size-lock" />
+            <span>Lock ratio (change one side and the other follows)</span>
+          </label>
 
           <p class="hint" id="size-target-note" hidden>Target size at the current stretch. Materials shows the full range.</p>
 
@@ -763,6 +767,10 @@
             <label class="field">Width (rings)<input id="imp-cols" type="number" min="4" max="500" value="20" /></label>
             <label class="field">Height (rings)<input id="imp-rows" type="number" min="4" max="500" value="20" /></label>
           </div>
+          <label class="checkbox-field">
+            <input type="checkbox" id="imp-lock-ratio" />
+            <span>Lock ratio (change one side and the other follows)</span>
+          </label>
         </div>
 
         <div class="import-col-right">
@@ -788,11 +796,12 @@
                 <button type="button" class="chip-btn" data-nc="6">6</button>
                 <button type="button" class="chip-btn" data-nc="8">8</button>
               </div>
-              <input id="imp-color-count" type="range" aria-label="Number of colors" min="2" max="10" value="4" />
+              <input id="imp-color-count" type="range" aria-label="Number of colors" min="2" max="32" value="4" />
               <label class="checkbox-field" style="margin-top:4px;margin-bottom:4px;">
                 <input type="checkbox" id="imp-snap-real" checked />
                 <span>Only use ring colors sold in my ring size</span>
               </label>
+              <p class="hint" id="imp-snap-note" role="status" hidden></p>
             </div>
 
             <div class="micro-label spaced-sm">Selected colors</div>

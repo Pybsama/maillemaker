@@ -14,6 +14,17 @@ export function maxSheet(p: Pick<Pattern, "weave">): number {
   return isJapanese(p) ? 200 : 500;
 }
 
+/**
+ * The size to use when one side is typed and the width-to-height ratio is locked. If the other side would leave
+ * min..max, both shrink or grow together so the ratio still holds.
+ */
+export function lockedSize(side: "w" | "h", value: number, ratio: number, min: number, max: number): { w: number; h: number } {
+  const w = side === "w" ? value : value * ratio;
+  const fit = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
+  const width = fit(fit(w, min * Math.max(1, ratio), Infinity), 0, max * Math.min(1, ratio));
+  return { w: fit(width, min, max), h: fit(width / ratio, min, max) };
+}
+
 export interface PaletteColor {
   material?: { ringSize: string; supplier: string; sku: string; url: string };
   metal?: MetalId; // e.g. "anodized-aluminum", "stainless-steel", "sterling-silver"
